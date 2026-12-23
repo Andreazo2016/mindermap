@@ -1,0 +1,8 @@
+import { validateMap } from './model.ts';
+import type { MindMap } from './model.ts';
+export type Row={id:string;owner_id:string;title:string;document:string;version:number;created_at:string;updated_at:string};
+export function record(r:Row){return {id:r.id,title:r.title,document:JSON.parse(r.document),version:r.version,createdAt:r.created_at,updatedAt:r.updated_at};}
+export async function getMap(db:D1Database,owner:string,id:string){return db.prepare('SELECT * FROM maps WHERE id = ? AND owner_id = ?').bind(id,owner).first<Row>();}
+export async function createMap(db:D1Database,owner:string,value:MindMap){const doc=validateMap(value),id=crypto.randomUUID(),now=new Date().toISOString();await db.prepare('INSERT INTO maps (id,owner_id,title,document,version,created_at,updated_at) VALUES (?,?,?,?,1,?,?)').bind(id,owner,doc.title,JSON.stringify(doc),now,now).run();return {id,title:doc.title,document:doc,version:1,createdAt:now,updatedAt:now};}
+export async function updateMap(db:D1Database,owner:string,id:string,version:number,value:MindMap){const doc=validateMap(value),now=new Date().toISOString();const r=await db.prepare('UPDATE maps SET title = ?, document = ?, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND version = ?').bind(doc.title,JSON.stringify(doc),now,id,owner,version).run();return r.meta.changes?{id,title:doc.title,document:doc,version:version+1,updatedAt:now}:null;}
+export async function deleteMap(db:D1Database,owner:string,id:string,version:number){const r=await db.prepare('DELETE FROM maps WHERE id = ? AND owner_id = ? AND version = ?').bind(id,owner,version).run();return !!r.meta.changes;}
