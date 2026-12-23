@@ -28,12 +28,12 @@ yarn-error.log*
 
 # Local environment and keys
 .env*
+!.env.example
 .dev.vars*
 *.pem
 
-# Checkout-local tool state
-/.wrangler/
-/.sites-runtime/
+# Banco SQLite local (desenvolvimento)
+/data/
 
 # Workspace scaffolding and publication archives
 /.agents/

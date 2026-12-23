@@ -1,0 +1,24 @@
+# Produção na VPS: docker compose -f deploy/compose.yml up -d
+# Variáveis: deploy/.env (copie de .env.example). Não publica portas: o Caddy compartilhado
+# da VPS (~/proxy) recebe a internet e chega aqui pela rede "web" como mindermap-web:3000.
+name: mindermap
+
+services:
+  web:
+    build: ..
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_PATH: /data/mindermap.db
+    volumes:
+      - data:/data
+    networks:
+      web:
+        aliases: [mindermap-web]
+
+networks:
+  web:
+    external: true
+
+volumes:
+  data:

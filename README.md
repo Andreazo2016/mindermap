@@ -2,7 +2,7 @@
 
 Editor web de mapas mentais. Crie mapas, adicione tópicos e subtópicos com um clique, arraste tópicos para reorganizar a hierarquia e exporte o resultado como imagem PNG. Os mapas ficam salvos na sua conta, com salvamento automático.
 
-Feito com [vinext](https://github.com/cloudflare/vinext) (Next.js sobre Vite), React 19, Cloudflare Workers e Cloudflare D1 (SQLite) com Drizzle.
+Feito com Next.js 16 e React 19, login com Google pelo [Better Auth](https://www.better-auth.com) e banco SQLite (o `node:sqlite` nativo do Node, sem dependência nativa). Roda num container Docker atrás de um Caddy.
 
 ## Funcionalidades
 
@@ -22,60 +22,74 @@ A lista completa de atalhos aparece no botão de ajuda do editor.
 
 ## Rodando localmente
 
-Pré-requisito: Node.js `>=22.13.0`.
+Pré-requisito: Node.js `>=22.13.0` (recomendado 24).
 
 ```sh
-npm run install:ci   # instala as dependências pelo lockfile
-npm run dev          # inicia em http://127.0.0.1:5173
+npm ci
+cp .env.example .env.local   # preencha BETTER_AUTH_SECRET (openssl rand -base64 32)
+npm run dev                  # http://127.0.0.1:5173
 ```
 
-Em desenvolvimento local o login é simulado: clique em **Entrar com ChatGPT** para entrar como o usuário de teste `local_seedy` (Seedy). Em produção, o login é feito pela plataforma de hospedagem (Sign in with ChatGPT).
+O banco fica em `data/mindermap.db` (ignorado pelo git) e as migrações de `migrations/` rodam sozinhas na primeira conexão.
 
-### Banco de dados local (D1)
+Para entrar sem configurar o Google, ponha `DEV_LOGIN=1` no `.env.local`: aparece o link **Entrar como usuário de teste** na tela inicial. Isso só funciona no `npm run dev`; em produção fica desligado.
 
-A tabela de mapas é criada pela migração em `drizzle/`. Para aplicá-la no banco local, gere o build uma vez e execute a migração:
+### Login com Google
 
-```sh
-npm run build
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB \
-  --local --config dist/server/wrangler.json --persist-to .wrangler/state \
-  --file drizzle/0000_fluffy_mister_fear.sql
-```
-
-Os dados locais ficam em `.wrangler/state` (ignorado pelo git).
+1. No [Google Cloud Console](https://console.cloud.google.com/apis/credentials), crie um **ID do cliente OAuth** do tipo **Aplicativo da Web**.
+2. Em **URIs de redirecionamento autorizados**, cadastre `<BETTER_AUTH_URL>/api/auth/callback/google`, por exemplo `http://127.0.0.1:5173/api/auth/callback/google` e o do domínio de produção.
+3. Copie o ID e a chave secreta para `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET`.
+4. Liste em `ALLOWED_EMAILS` (separados por vírgula) quem pode entrar. Com a lista vazia, ninguém entra. Tirar um email da lista bloqueia a pessoa já na próxima requisição.
 
 ## Scripts
 
 | Comando | O que faz |
 | --- | --- |
 | `npm run dev` | Servidor de desenvolvimento com recarga automática |
-| `npm run build` | Build do Worker para publicação |
-| `npm start` | Roda o build localmente com Wrangler |
+| `npm run build` | Build de produção (`.next/standalone`) |
+| `npm start` | Roda o build localmente |
 | `npm run lint` | ESLint |
-| `node --test tests/*.test.ts` | Testes do modelo e do repositório |
-| `npm run db:generate` | Gera migrações do Drizzle após mudar `db/schema.ts` |
+| `npm test` | Testes do modelo, do banco e da lista de emails |
+
+## Produção (VPS com Docker)
+
+O app roda como container na rede Docker `web`, com o alias `mindermap-web:3000`, sem publicar portas. O HTTPS fica com o Caddy compartilhado da VPS.
+
+```sh
+git clone https://github.com/Andreazo2016/mindermap.git ~/mindermap && cd ~/mindermap
+cp .env.example deploy/.env && chmod 600 deploy/.env   # preencha com os dados de produção
+deploy/deploy.sh                                       # git pull, build e sobe
+```
+
+No Caddy compartilhado: `mindermap.<dominio> { reverse_proxy mindermap-web:3000 }`.
+
+- O banco fica no volume `mindermap_data` (`/data/mindermap.db` dentro do container).
+- `deploy/backup.sh` faz uma cópia consistente do SQLite (`VACUUM INTO`), guarda em `/var/backups/mindermap` e envia para `RCLONE_REMOTE`, se estiver definido.
 
 ## Estrutura
 
 ```
 app/
-  page.tsx               página inicial (exige login)
+  page.tsx               página inicial (login ou biblioteca)
   minder-app.tsx         biblioteca e editor (cliente)
   globals.css            estilos
+  entrar/, sair/         começam o login com Google / encerram a sessão
+  api/auth/[...all]/     rotas do Better Auth (callback do Google etc.)
   api/maps/route.ts      GET lista / POST cria mapa
   api/maps/[id]/route.ts GET / PUT (com versão) / DELETE
 lib/
   model.ts               tipos, validação, layout automático e geração do SVG usado na exportação
-  repository.ts          acesso ao D1
-db/schema.ts             schema Drizzle
-drizzle/                 migrações SQL
+  db.ts                  conexão SQLite e migrações
+  auth.ts, allowlist.ts  Better Auth (Google) e lista de emails liberados
+  repository.ts          consultas dos mapas
+migrations/              SQL aplicado em ordem (mapas e tabelas do login)
+deploy/                  compose, deploy e backup da VPS
 tests/                   testes (node --test)
-worker/index.ts          entrada do Cloudflare Worker
 ```
 
 ## API
 
-Todas as rotas exigem usuário autenticado e só acessam os mapas do próprio usuário.
+Todas as rotas exigem usuário autenticado (e com email liberado) e só acessam os mapas do próprio usuário.
 
 - `GET /api/maps`: lista os mapas, com título, versão, data, número de tópicos e prévia.
 - `POST /api/maps`: cria um mapa a partir de `{ document }`.
